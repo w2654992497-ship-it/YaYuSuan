@@ -4,6 +4,7 @@ import { BillDao } from '../database/BillDao'
 import { CategoryDao } from '../database/CategoryDao'
 import { AmountUtil } from '../utils/AmountUtil'
 import { DateUtil } from '../utils/DateUtil'
+import { LazyForEachDataSource } from '../utils/LazyForEachDataSource'
 import { SearchResultItem } from '../components/SearchResultItem'
 import { WaterPageBg } from '../components/WaterPageBg'
 
@@ -19,6 +20,11 @@ interface SearchGroupData {
   items: SearchResultData[]
   dayIncome: number
   dayExpense: number
+}
+
+interface SearchRow {
+  group: SearchGroupData
+  item?: SearchResultData
 }
 
 interface DateRange {
@@ -41,7 +47,7 @@ export struct BillSearchPage {
   @State filter: SearchFilterOptions = createDefaultSearchFilter()
   @State expenseCategories: string[] = []
   @State incomeCategories: string[] = []
-  @State resultGroups: SearchGroupData[] = []
+  private resultRows: LazyForEachDataSource<SearchRow> = new LazyForEachDataSource<SearchRow>([])
   @State resultCount: number = 0
   @State totalIncome: number = 0
   @State totalExpense: number = 0
@@ -259,10 +265,58 @@ export struct BillSearchPage {
       }
     }
 
-    this.resultGroups = Array.from(groupMap.values()).sort((a, b) => b.date.localeCompare(a.date))
+    const groups: SearchGroupData[] = Array.from(groupMap.values()).sort((a: SearchGroupData, b: SearchGroupData) =>
+      b.date.localeCompare(a.date))
+    const rows: SearchRow[] = []
+    for (const group of groups) {
+      rows.push({ group: group })
+      for (const item of group.items) {
+        rows.push({ group: group, item: item })
+      }
+    }
+    this.resultRows.setData(rows)
     this.resultCount = matched.length
     this.totalIncome = income
     this.totalExpense = expense
+  }
+
+  private rowKey(row: SearchRow): string {
+    if (row.item) {
+      const item: SearchResultData = row.item
+      const bill: Bill = item.bill
+      return `bill_${bill.id}_${bill.date}_${bill.type}_${bill.amount}_${item.hitRemark}_${item.hitCategory}_${item.hitAmount}`
+    }
+    return `day_${row.group.date}_${row.group.dayIncome}_${row.group.dayExpense}`
+  }
+
+  @Builder
+  DayHeader(group: SearchGroupData) {
+    Row() {
+      Text(DateUtil.friendlyDate(group.date))
+        .fontSize(13)
+        .fontColor($r('app.color.color_text_secondary'))
+        .fontWeight(FontWeight.Medium)
+      Blank()
+      Text(this.dayNetDisplay(group))
+        .fontSize(13)
+        .fontColor(group.dayIncome >= group.dayExpense ? $r('app.color.color_income') : $r('app.color.color_expense'))
+        .fontWeight(FontWeight.Medium)
+    }
+    .width('100%')
+    .padding({ left: 22, right: 22, top: 12, bottom: 4 })
+  }
+
+  @Builder
+  BillRow(item: SearchResultData) {
+    SearchResultItem({
+      bill: item.bill,
+      hitRemark: item.hitRemark,
+      hitCategory: item.hitCategory,
+      hitAmount: item.hitAmount,
+      onTap: () => {
+        this.navStack.pushPathByName('billDetail', item.bill.id)
+      }
+    })
   }
 
   build() {
@@ -529,7 +583,7 @@ export struct BillSearchPage {
       .border({ width: 1, color: $r('app.color.color_divider') })
       .margin({ left: 16, right: 16, bottom: 8 })
 
-      if (this.resultGroups.length === 0) {
+      if (this.resultCount === 0) {
         Column({ space: 10 }) {
           Text('暂无搜索结果')
             .fontSize(15)
@@ -563,36 +617,16 @@ export struct BillSearchPage {
         .alignItems(HorizontalAlign.Center)
       } else {
         List() {
-          ForEach(this.resultGroups, (group: SearchGroupData) => {
+          LazyForEach(this.resultRows, (row: SearchRow) => {
             ListItem() {
-              Row() {
-                Text(DateUtil.friendlyDate(group.date))
-                  .fontSize(13)
-                  .fontColor($r('app.color.color_text_secondary'))
-                  .fontWeight(FontWeight.Medium)
-                Blank()
-                Text(this.dayNetDisplay(group))
-                  .fontSize(13)
-                  .fontColor(group.dayIncome >= group.dayExpense ? $r('app.color.color_income') : $r('app.color.color_expense'))
-                  .fontWeight(FontWeight.Medium)
+              if (row.item !== undefined) {
+                this.BillRow(row.item)
+              } else {
+                this.DayHeader(row.group)
               }
-              .width('100%')
-              .padding({ left: 22, right: 22, top: 12, bottom: 4 })
             }
             .selectable(false)
-
-            ForEach(group.items, (item: SearchResultData) => {
-              SearchResultItem({
-                bill: item.bill,
-                hitRemark: item.hitRemark,
-                hitCategory: item.hitCategory,
-                hitAmount: item.hitAmount,
-                onTap: () => {
-                  this.navStack.pushPathByName('billDetail', item.bill.id)
-                }
-              })
-            }, (item: SearchResultData) => `${item.bill.id}_${item.hitRemark}_${item.hitCategory}_${item.hitAmount}`)
-          }, (group: SearchGroupData) => `${group.date}_${group.items.length}_${group.dayIncome}_${group.dayExpense}`)
+          }, (row: SearchRow): string => this.rowKey(row))
         }
         .layoutWeight(1)
         .width('100%')
